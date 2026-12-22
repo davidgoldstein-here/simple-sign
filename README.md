@@ -29,3 +29,7 @@ The whole site is one file: `site/index.html`. Open it in a browser, or put the 
 You need an internet connection, because the page loads its PDF tools and fonts from the web.
 
 Built with [PDF.js](https://mozilla.github.io/pdf.js/) and [pdf-lib](https://pdf-lib.js.org/).
+
+## License
+
+[MIT](LICENSE): free to use, change and share.
