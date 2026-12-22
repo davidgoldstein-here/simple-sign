@@ -1,0 +1,950 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simple Sign</title>
+<meta name="description" content="Upload a PDF contract, fill it in, sign it, and download it. Your file never leaves your computer.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500&family=Dancing+Script:wght@500&family=Gveret+Levin&family=Playpen+Sans+Hebrew&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<style>
+  :root {
+    --bg: #f4f5f7;
+    --panel: #ffffff;
+    --ink: #1c2230;
+    --muted: #667085;
+    --line: #e3e6eb;
+    --accent: #2f5bea;
+    --accent-ink: #ffffff;
+    --accent-soft: #eaf0ff;
+    --spot: rgba(255, 196, 0, 0.28);
+    --spot-line: #e0a800;
+    --done: rgba(47, 91, 234, 0.08);
+    --done-line: #8ca6f5;
+    --pen: #0b1f5c;
+    --radius: 10px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font: 15px/1.45 Inter, system-ui, -apple-system, sans-serif;
+  }
+  button { font: inherit; cursor: pointer; }
+  header {
+    height: 56px; display: flex; align-items: center; gap: 12px;
+    padding: 0 20px; background: var(--panel); border-bottom: 1px solid var(--line);
+  }
+  header .brand { font-weight: 700; font-size: 17px; letter-spacing: -0.01em; }
+  header .brand span { color: var(--accent); }
+  header .note { color: var(--muted); font-size: 13px; }
+  header .spacer { flex: 1; }
+  .btn {
+    border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+    padding: 8px 14px; border-radius: 8px; font-weight: 500;
+  }
+  .btn:hover { border-color: #c6cbd3; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .btn.primary:hover { filter: brightness(1.07); }
+  .btn.small { padding: 5px 10px; font-size: 13px; }
+  .btn.big { width: 100%; padding: 13px; font-size: 16px; font-weight: 600; }
+  .hidden { display: none !important; }
+
+  /* Upload screen */
+  #upload {
+    height: calc(100% - 56px); display: flex; align-items: center; justify-content: center; padding: 24px;
+  }
+  .drop {
+    width: min(560px, 100%); background: var(--panel); border: 2px dashed #c9cfda; border-radius: 16px;
+    padding: 56px 32px; text-align: center; transition: border-color .15s, background .15s;
+  }
+  .drop.over { border-color: var(--accent); background: var(--accent-soft); }
+  .drop h1 { margin: 0 0 8px; font-size: 26px; letter-spacing: -0.02em; }
+  .drop p { margin: 0 0 24px; color: var(--muted); }
+  .drop .steps { display: flex; justify-content: center; gap: 22px; margin-top: 28px; color: var(--muted); font-size: 13px; }
+  .drop .steps b { color: var(--ink); }
+  .error { color: #b42318; margin-top: 16px; font-size: 14px; }
+
+  /* Work screen */
+  #work { height: calc(100% - 56px); display: flex; }
+  #viewer { flex: 1; overflow: auto; padding: 24px; }
+  #pages { display: flex; flex-direction: column; align-items: center; gap: 18px; }
+  .page { position: relative; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.12), 0 6px 20px rgba(0,0,0,.06); }
+  .page canvas { display: block; }
+  .page.adding { cursor: crosshair; }
+  .pnum { position: absolute; top: -16px; right: 0; font-size: 11px; color: var(--muted); }
+
+  .spot {
+    position: absolute; border: 1.5px dashed var(--spot-line); background: var(--spot);
+    border-radius: 3px; cursor: pointer; display: flex; align-items: flex-end; overflow: visible;
+    touch-action: none; user-select: none;
+  }
+  .spot.filled { background: var(--done); border: 1px solid var(--done-line); }
+  .spot.flash { animation: flash 1s ease 2; }
+  @keyframes flash { 50% { box-shadow: 0 0 0 4px rgba(47,91,234,.45); } }
+  .spot .tag {
+    position: absolute; left: 0; top: -17px; font-size: 10.5px; font-weight: 600; white-space: nowrap;
+    background: var(--spot-line); color: #fff; padding: 1px 5px; border-radius: 3px; pointer-events: none;
+  }
+  .spot.filled .tag { display: none; }
+  .spot .val { color: var(--pen); font-family: Helvetica, Arial, sans-serif; white-space: nowrap; padding-left: 2px; line-height: 1; padding-bottom: 1px; pointer-events: none; }
+  .spot img { max-width: 100%; max-height: 100%; pointer-events: none; display: block; }
+  .spot.check { align-items: center; justify-content: center; }
+  .spot.check .x { color: var(--pen); font-weight: 700; line-height: 1; pointer-events: none; }
+  .spot .del {
+    position: absolute; right: -9px; top: -9px; width: 18px; height: 18px; border-radius: 50%;
+    border: none; background: #333; color: #fff; font-size: 11px; line-height: 18px; padding: 0;
+    display: none; z-index: 2;
+  }
+  .spot:hover .del { display: block; }
+  .spot:hover { z-index: 3; }
+
+  #side {
+    width: 360px; flex-shrink: 0; background: var(--panel); border-left: 1px solid var(--line);
+    overflow-y: auto; padding: 20px;
+  }
+  .who { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 14px; }
+  .who div { font-size: 13px; color: var(--muted); }
+  .who b { display: block; color: var(--ink); font-size: 16px; }
+  .progress {
+    background: var(--bg); border-radius: 8px; padding: 10px 12px; font-size: 13px; margin-bottom: 18px;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .bar { height: 6px; background: var(--line); border-radius: 3px; margin-top: 6px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--accent); transition: width .2s; }
+  section { border-top: 1px solid var(--line); padding: 16px 0; }
+  section h3 { margin: 0 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+  label.f { display: block; font-size: 13px; font-weight: 500; margin-bottom: 10px; }
+  label.f input {
+    display: block; width: 100%; margin-top: 4px; padding: 8px 10px; border: 1px solid #d0d5dd; border-radius: 7px;
+    font: inherit; color: var(--ink);
+  }
+  label.f input:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+  .opt { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; margin-bottom: 8px; cursor: pointer; }
+  .opt input { margin-top: 3px; }
+  .hint { font-size: 12.5px; color: var(--muted); margin: 6px 0 0; }
+  .sigbox {
+    border: 1px solid var(--line); border-radius: 8px; height: 80px; display: flex; align-items: center;
+    justify-content: center; background: #fafbfc; margin-bottom: 8px;
+  }
+  .sigbox img { max-height: 64px; max-width: 90%; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .seg { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin-top: 10px; }
+  .seg button { flex: 1; border: none; background: #fff; padding: 8px 6px; font-size: 13px; }
+  .seg button.on { background: var(--accent); color: #fff; }
+  .addbar { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .addbar button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .privacy { font-size: 12px; color: var(--muted); text-align: center; margin-top: 10px; }
+
+  /* Modals */
+  .modal-bg {
+    position: fixed; inset: 0; background: rgba(20, 24, 33, .45); display: flex; align-items: center;
+    justify-content: center; z-index: 50; padding: 16px;
+  }
+  .modal { background: #fff; border-radius: 14px; padding: 24px; width: min(520px, 100%); box-shadow: 0 20px 60px rgba(0,0,0,.25); }
+  .modal h2 { margin: 0 0 6px; font-size: 20px; }
+  .modal p { margin: 0 0 18px; color: var(--muted); }
+  .choice {
+    display: block; width: 100%; text-align: left; border: 1px solid var(--line); background: #fff;
+    border-radius: 10px; padding: 14px 16px; margin-bottom: 10px;
+  }
+  .choice:hover { border-color: var(--accent); background: var(--accent-soft); }
+  .choice b { display: block; font-size: 16px; }
+  .choice span { color: var(--muted); font-size: 13px; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 12px; }
+  .tabs button { border: 1px solid var(--line); background: #fff; border-radius: 7px; padding: 6px 14px; }
+  .tabs button.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+  #pad { width: 100%; height: 170px; border: 1px solid var(--line); border-radius: 10px; background: #fafbfc; touch-action: none; display: block; cursor: crosshair; }
+  .padline { position: relative; }
+  .padline:after { content: ""; position: absolute; left: 24px; right: 24px; bottom: 40px; border-bottom: 1px solid #d5d9e0; pointer-events: none; }
+  #typed { width: 100%; padding: 10px 12px; border: 1px solid #d0d5dd; border-radius: 8px; font: inherit; margin-bottom: 10px; }
+  .fontpick { display: grid; gap: 8px; }
+  .fontpick button {
+    border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 6px 12px; text-align: left;
+    font-size: 34px; color: var(--pen); height: 64px; overflow: hidden; white-space: nowrap;
+  }
+  .fontpick button.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+  .modal .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+  .loading { position: fixed; inset: 0; background: rgba(255,255,255,.7); display: flex; align-items: center; justify-content: center; z-index: 60; font-weight: 600; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">Simple<span>Sign</span></div>
+  <div class="note">Your file never leaves your computer.</div>
+  <div class="spacer"></div>
+  <button class="btn small hidden" id="restart">Start over</button>
+</header>
+
+<div id="upload">
+  <div class="drop" id="drop">
+    <h1>Sign a PDF contract</h1>
+    <p>Drop your PDF here. We'll find the spots you need to fill in and sign.</p>
+    <button class="btn primary" id="pick">Choose a PDF</button>
+    <input type="file" id="file" accept="application/pdf,.pdf" hidden>
+    <div class="error hidden" id="uerr"></div>
+    <div class="steps"><div><b>1.</b> Upload</div><div><b>2.</b> Fill in &amp; sign</div><div><b>3.</b> Download</div></div>
+  </div>
+</div>
+
+<div id="work" class="hidden">
+  <div id="viewer"><div id="pages"></div></div>
+  <aside id="side"></aside>
+</div>
+
+<div id="modal-root"></div>
+
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+const BOX_CHARS = /[☐□❏]/;
+const PEN = '#0b1f5c';
+const VIEW_SCALE = 1.35;
+
+let state = null;
+function freshState() {
+  const t = new Date();
+  return {
+    bytes: null, fileName: 'document.pdf', pdf: null, pages: [], lines: [],
+    fields: [], signers: [], signer: null,
+    values: {}, checked: new Set(), date: new Date(t.getFullYear(), t.getMonth(), t.getDate()),
+    sig: null, init: null, initMode: null, adding: null, nextId: 1,
+  };
+}
+
+/* ---------- text measuring (to find where each character sits on the page) ---------- */
+const mctx = document.createElement('canvas').getContext('2d');
+mctx.font = '100px Helvetica, Arial, sans-serif';
+const cwCache = {};
+const charW = c => cwCache[c] ?? (cwCache[c] = mctx.measureText(c).width || 50);
+
+function buildLines(items) {
+  const its = items.filter(i => i.str && i.str.length && i.width > 0).map(i => {
+    const t = i.transform;
+    return { str: i.str, x: t[4], y: t[5], w: i.width, size: Math.hypot(t[2], t[3]) || i.height || 10 };
+  });
+  its.sort((a, b) => b.y - a.y);
+  const lines = [];
+  for (const it of its) {
+    let ln = lines.find(l => Math.abs(l.y - it.y) < Math.max(1.5, Math.min(l.size, it.size) * 0.35));
+    if (!ln) { ln = { y: it.y, size: it.size, items: [] }; lines.push(ln); }
+    ln.items.push(it); ln.size = Math.max(ln.size, it.size);
+  }
+  for (const ln of lines) {
+    ln.items.sort((a, b) => a.x - b.x);
+    let text = '', xs = [], lastEnd = null;
+    for (const it of ln.items) {
+      if (lastEnd !== null && it.x - lastEnd > it.size * 0.15 && !text.endsWith(' ')) { text += ' '; xs.push(lastEnd); }
+      let total = 0;
+      for (let k = 0; k < it.str.length; k++) total += charW(it.str[k]);
+      let acc = 0;
+      for (let k = 0; k < it.str.length; k++) {
+        xs.push(it.x + it.w * acc / (total || 1));
+        text += it.str[k];
+        acc += charW(it.str[k]);
+      }
+      lastEnd = Math.max(lastEnd ?? 0, it.x + it.w);
+    }
+    xs.push(lastEnd);
+    ln.text = text; ln.xs = xs;
+  }
+  lines.sort((a, b) => b.y - a.y);
+  return lines;
+}
+
+/* ---------- finding the blanks ---------- */
+function shortLabel(s) {
+  let t = s.replace(/\s+/g, ' ').split('|').pop().trim().replace(/[:\s]+$/, '').trim();
+  if (t.length > 40) t = t.slice(-40).replace(/^\S*\s/, '');
+  return t;
+}
+const norm = s => s.toLowerCase().replace(/[^a-z0-9֐-׿ ]/g, '').replace(/\s+/g, ' ').trim();
+
+function fieldsFromLine(ln, page) {
+  const out = [];
+  const marks = [...ln.text.matchAll(/_{3,}|[☐□❏]/g)];
+  let prev = 0;
+  marks.forEach((m, k) => {
+    const s = m.index, e = s + m[0].length;
+    const nextS = k + 1 < marks.length ? marks[k + 1].index : ln.text.length;
+    const before = ln.text.slice(prev, s), after = ln.text.slice(e, nextS);
+    prev = e;
+    const x1 = ln.xs[s], x2 = ln.xs[e];
+    if (BOX_CHARS.test(m[0])) {
+      out.push({ type: 'check', page, x: x1, y: ln.y, w: Math.max(x2 - x1, ln.size * 0.75), h: ln.size, option: after.trim() || 'Option', line: ln });
+      return;
+    }
+    const tail = before.replace(/\s+/g, ' ').split('|').pop().trim();
+    const lt = tail.toLowerCase();
+    const la = after.trim().toLowerCase();
+    let type = 'text', part = null;
+    if (/^day\b/.test(la)) { type = 'date'; part = 'day'; }
+    else if (/\bday of$/.test(lt)) { type = 'date'; part = 'month'; }
+    else if (/(^|[\s,])(19|20)$/.test(lt) && (x2 - x1) < ln.size * 5) { type = 'date'; part = 'year2'; }
+    else if (/initial/.test(lt)) type = 'initials';
+    else if (/signature|sign here|signed by/.test(lt)) type = 'signature';
+    else if (/\bdated?\b/.test(lt)) type = 'date';
+    const label = shortLabel(before);
+    out.push({ type, part, page, x: x1, y: ln.y, w: x2 - x1, h: Math.min(ln.size, 12), label: label || 'Blank', line: ln });
+  });
+  return out;
+}
+
+function isHeading(t) {
+  t = t.trim();
+  if (t.length < 2 || t.length > 40) return false;
+  if (/[_☐□❏]/.test(t)) return false;
+  if (/[.:,;]$/.test(t)) return false;
+  if (!/^[A-Z]/.test(t)) return false;
+  if (t.split(/\s+/).length > 5) return false;
+  if (/^(page|date|signature|initials)\b/i.test(t)) return false;
+  return true;
+}
+
+function detect() {
+  const all = [];
+  state.lines.forEach((lines, p) => lines.forEach(ln => all.push(...fieldsFromLine(ln, p))));
+
+  // group checkboxes that sit on neighbouring lines
+  const checks = all.filter(f => f.type === 'check').sort((a, b) => a.page - b.page || b.y - a.y);
+  let g = null, gid = 0;
+  for (const c of checks) {
+    if (g && g.page === c.page && (g.lastY - c.y) <= c.h * 2.6) { g.items.push(c); g.lastY = c.y; }
+    else { g = { id: 'g' + (++gid), page: c.page, lastY: c.y, items: [c] }; g.first = c; groups.push(g); }
+    c.group = g.id;
+  }
+  for (const grp of groups) {
+    const lines = state.lines[grp.page];
+    const above = lines.filter(l => l.y > grp.first.y + 1 && !BOX_CHARS.test(l.text)).sort((a, b) => a.y - b.y)[0];
+    grp.label = above && above.y - grp.first.y < grp.first.h * 3 ? shortLabel(above.text) || 'Choose' : 'Choose';
+    grp.radio = grp.items.length > 1 && /\bone\b/i.test(grp.label);
+    grp.items.forEach(c => { c.groupLabel = grp.label; c.radio = grp.radio; });
+  }
+
+  all.forEach(f => {
+    f.id = state.nextId++;
+    if (f.type === 'text') f.key = f.label === 'Blank' ? 'blank-' + f.id : 'text:' + norm(f.label);
+    f.applied = false;
+  });
+
+  // who signs what: each signature line "owns" the blanks above it on its page
+  const blocks = [];
+  const pageCount = state.lines.length;
+  for (let p = 0; p < pageCount; p++) {
+    const pf = all.filter(f => f.page === p);
+    const sigs = pf.filter(f => f.type === 'signature').sort((a, b) => b.y - a.y);
+    if (!sigs.length) continue;
+    const bl = sigs.map(s => ({ sig: s, page: p, fields: [], name: null }));
+    for (const f of pf) {
+      const b = bl.find(b => b.sig.y <= f.y + 1);
+      if (b) { b.fields.push(f); f.block = b; }
+    }
+    bl.forEach((b, i) => {
+      const top = i === 0 ? Infinity : bl[i - 1].sig.y;
+      const firstY = Math.max(...b.fields.map(f => f.y));
+      const cands = state.lines[p].filter(l => l.y > firstY + 1 && l.y < top - 1 && l.y - firstY < 150 && isHeading(l.text));
+      if (cands.length) b.name = cands.reduce((a, c) => (c.y < a.y ? c : a)).text.trim();
+    });
+    blocks.push(...bl);
+  }
+  let names = [...new Set(blocks.map(b => b.name).filter(Boolean))];
+  if (!names.length) {
+    const byPage = {};
+    blocks.forEach(b => (byPage[b.page] = byPage[b.page] || []).push(b));
+    const best = Object.values(byPage).sort((a, b) => b.length - a.length)[0];
+    if (best && best.length >= 2) { best.forEach((b, i) => (b.name = 'Signer ' + (i + 1))); names = best.map(b => b.name); }
+    else names = ['You'];
+  }
+  const stop = new Set(['for', 'the', 'and', 'of', 'signer']);
+  const nameWords = names.map(n => n.toLowerCase().split(/\W+/).filter(w => w.length >= 4 && !stop.has(w)));
+  all.forEach(f => {
+    if (f.block && f.block.name && names.includes(f.block.name)) { f.signer = f.block.name; return; }
+    const text = ((f.label || '') + ' ' + (f.groupLabel || '')).toLowerCase();
+    const hit = names.findIndex((n, i) => nameWords[i].some(w => text.includes(w)));
+    f.signer = names[hit >= 0 ? hit : 0];
+  });
+  // how much space is free above each signature / initials line (so it doesn't bump into the line above)
+  all.forEach(f => {
+    if (f.type !== 'signature' && f.type !== 'initials') return;
+    const above = state.lines[f.page].filter(l => l.y > f.y + 1 && l.xs[0] < f.x + f.w && l.xs[l.xs.length - 1] > f.x).sort((a, b) => a.y - b.y)[0];
+    const max = f.h * (f.type === 'signature' ? 2.9 : 2.0);
+    f.room = above ? Math.max(f.h * 1.3, Math.min(max, above.y - f.y + f.h * 0.2 - 2)) : max;
+  });
+  all.forEach(f => { delete f.block; delete f.line; });
+  state.fields = all;
+  state.signers = names;
+}
+const groups = [];
+
+/* ---------- values ---------- */
+const ordinal = n => n + (n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th');
+function dateText(f) {
+  const d = state.date;
+  if (!d) return '';
+  if (f.part === 'day') return ordinal(d.getDate());
+  if (f.part === 'month') return MONTHS[d.getMonth()];
+  if (f.part === 'year2') return String(d.getFullYear()).slice(2);
+  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+}
+function textOf(f) {
+  if (f.type === 'date') return dateText(f);
+  if (f.type === 'text') return (state.values[f.key] || '').replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '').replace(/\s+/g, ' ').trim();
+  return '';
+}
+const mine = () => state.fields.filter(f => f.signer === state.signer && !f.deleted);
+function isFilled(f) {
+  if (f.type === 'text' || f.type === 'date') return !!textOf(f);
+  if (f.type === 'signature') return !!state.sig;
+  if (f.type === 'initials') return !!state.init && f.applied;
+  if (f.type === 'check') {
+    if (f.manual) return true;
+    return mine().some(o => o.group === f.group && state.checked.has(o.id));
+  }
+  return false;
+}
+function fitSize(text, f, maxW) {
+  let size = Math.min(f.h, 11);
+  mctx.font = '100px Helvetica, Arial, sans-serif';
+  const w = s => mctx.measureText(text).width * s / 100;
+  while (size > 5 && w(size) > maxW) size -= 0.5;
+  return size;
+}
+
+/* ---------- loading ---------- */
+async function loadFile(file) {
+  const buf = await file.arrayBuffer();
+  await loadBytes(new Uint8Array(buf), file.name);
+}
+async function loadBytes(bytes, name) {
+  const err = $('#uerr');
+  err.classList.add('hidden');
+  showLoading('Reading your document…');
+  try {
+    const st = freshState();
+    st.bytes = bytes.slice();
+    st.fileName = name || 'document.pdf';
+    st.pdf = await pdfjsLib.getDocument({ data: bytes.slice() }).promise;
+    state = st;
+    groups.length = 0;
+    for (let p = 1; p <= st.pdf.numPages; p++) {
+      const page = await st.pdf.getPage(p);
+      st.pages.push(page);
+      const tc = await page.getTextContent();
+      st.lines.push(buildLines(tc.items));
+    }
+    detect();
+    await renderPages();
+    $('#upload').classList.add('hidden');
+    $('#work').classList.remove('hidden');
+    $('#restart').classList.remove('hidden');
+    hideLoading();
+    if (state.signers.length > 1) askSigner(); else chooseSigner(state.signers[0]);
+  } catch (e) {
+    hideLoading();
+    console.error(e);
+    err.textContent = e && e.name === 'PasswordException'
+      ? 'This PDF is password-protected. Please remove the password and try again.'
+      : "We couldn't open that file. Please make sure it's a PDF.";
+    err.classList.remove('hidden');
+  }
+}
+function showLoading(msg) { hideLoading(); const d = document.createElement('div'); d.className = 'loading'; d.id = 'loading'; d.textContent = msg; document.body.appendChild(d); }
+function hideLoading() { $('#loading')?.remove(); }
+
+/* ---------- pages + spots ---------- */
+async function renderPages() {
+  const wrap = $('#pages');
+  wrap.innerHTML = '';
+  const dpr = Math.max(window.devicePixelRatio || 1, 1.5);
+  for (let i = 0; i < state.pages.length; i++) {
+    const page = state.pages[i];
+    const vp = page.getViewport({ scale: VIEW_SCALE });
+    const div = document.createElement('div');
+    div.className = 'page';
+    div.style.width = vp.width + 'px';
+    div.style.height = vp.height + 'px';
+    div.dataset.page = i;
+    const c = document.createElement('canvas');
+    c.width = Math.floor(vp.width * dpr); c.height = Math.floor(vp.height * dpr);
+    c.style.width = vp.width + 'px'; c.style.height = vp.height + 'px';
+    div.appendChild(c);
+    const num = document.createElement('div'); num.className = 'pnum'; num.textContent = `Page ${i + 1} of ${state.pages.length}`;
+    div.appendChild(num);
+    wrap.appendChild(div);
+    await page.render({ canvasContext: c.getContext('2d'), viewport: page.getViewport({ scale: VIEW_SCALE * dpr }) }).promise;
+    div.addEventListener('click', e => onPageClick(e, i));
+  }
+}
+function vpOf(p) { return state.pages[p].getViewport({ scale: VIEW_SCALE }); }
+function boxPdf(f) {
+  const h = f.h;
+  if (f.type === 'signature') return [f.x, f.y - h * 0.3, f.x + f.w, f.y - h * 0.2 + (f.room || h * 2.9)];
+  if (f.type === 'initials') return [f.x, f.y - h * 0.3, f.x + f.w, f.y - h * 0.2 + (f.room || h * 2.0)];
+  if (f.type === 'check') return [f.x, f.y - h * 0.2, f.x + f.w, f.y + h * 0.85];
+  return [f.x, f.y - h * 0.3, f.x + f.w, f.y + h * 1.05];
+}
+function boxPx(f) {
+  const r = vpOf(f.page).convertToViewportRectangle(boxPdf(f));
+  return { left: Math.min(r[0], r[2]), top: Math.min(r[1], r[3]), width: Math.abs(r[2] - r[0]), height: Math.abs(r[3] - r[1]) };
+}
+const TAGS = { signature: 'Sign here', initials: 'Initials', date: 'Date', check: 'Tick' };
+
+function renderSpots() {
+  document.querySelectorAll('.spot').forEach(s => s.remove());
+  for (const f of mine()) {
+    const page = document.querySelector(`.page[data-page="${f.page}"]`);
+    if (!page) continue;
+    const r = boxPx(f);
+    const el = document.createElement('div');
+    el.className = 'spot' + (f.type === 'check' ? ' check' : '') + (isFilled(f) ? ' filled' : '');
+    el.dataset.id = f.id;
+    Object.assign(el.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+    let inner = `<span class="tag">${esc(f.type === 'text' ? f.label : TAGS[f.type])}</span>`;
+    if (f.type === 'text' || f.type === 'date') {
+      const t = textOf(f);
+      if (t) inner += `<span class="val" dir="auto" style="font-size:${fitSize(t, f, f.w - 4) * VIEW_SCALE}px">${esc(t)}</span>`;
+    } else if (f.type === 'signature' && state.sig) {
+      inner += `<img src="${state.sig.url}" alt="">`;
+    } else if (f.type === 'initials' && state.init && f.applied) {
+      inner += `<img src="${state.init.url}" alt="">`;
+    } else if (f.type === 'check' && (state.checked.has(f.id))) {
+      inner += `<span class="x" style="font-size:${r.height * 0.95}px">✕</span>`;
+    }
+    inner += `<button class="del" title="Remove this spot">✕</button>`;
+    el.innerHTML = inner;
+    el.querySelector('.del').addEventListener('click', e => { e.stopPropagation(); f.deleted = true; refresh(true); });
+    attachDrag(el, f);
+    page.appendChild(el);
+  }
+  updateProgress();
+}
+
+function attachDrag(el, f) {
+  el.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || e.target.closest('.del')) return;
+    e.stopPropagation();
+    const sx = e.clientX, sy = e.clientY, l0 = parseFloat(el.style.left), t0 = parseFloat(el.style.top);
+    let moved = false;
+    try { el.setPointerCapture(e.pointerId); } catch {}
+    const move = ev => {
+      const dx = ev.clientX - sx, dy = ev.clientY - sy;
+      if (!moved && Math.hypot(dx, dy) > 4) moved = true;
+      if (moved) { el.style.left = l0 + dx + 'px'; el.style.top = t0 + dy + 'px'; }
+    };
+    const up = ev => {
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('pointerup', up);
+      if (moved) {
+        f.x += (ev.clientX - sx) / VIEW_SCALE;
+        f.y -= (ev.clientY - sy) / VIEW_SCALE;
+        renderSpots();
+      } else spotClicked(f);
+    };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+  });
+  el.addEventListener('click', e => e.stopPropagation());
+}
+
+function spotClicked(f) {
+  if (f.type === 'check') {
+    if (state.checked.has(f.id)) state.checked.delete(f.id);
+    else {
+      if (f.radio) mine().filter(o => o.group === f.group).forEach(o => state.checked.delete(o.id));
+      state.checked.add(f.id);
+    }
+    refresh(true);
+  } else if (f.type === 'initials') {
+    if (!state.init) return openPad('init');
+    f.applied = !f.applied;
+    refresh(true);
+  } else if (f.type === 'signature') {
+    openPad('sig');
+  } else if (f.type === 'date') {
+    focusInput('#date-input');
+  } else {
+    focusInput(`input[data-key="${CSS.escape(f.key)}"]`);
+  }
+}
+function focusInput(sel) { const i = $(sel); if (i) { i.scrollIntoView({ block: 'center', behavior: 'smooth' }); i.focus(); } }
+
+/* ---------- adding missed spots ---------- */
+const ADD_SIZES = { text: [150, 10], date: [110, 10], signature: [160, 10], initials: [60, 10], check: [9, 11] };
+function onPageClick(e, p) {
+  if (!state.adding) return;
+  const page = e.currentTarget;
+  const rect = page.getBoundingClientRect();
+  const [px, py] = vpOf(p).convertToPdfPoint(e.clientX - rect.left, e.clientY - rect.top);
+  const type = state.adding;
+  const [w, h] = ADD_SIZES[type];
+  const f = { id: state.nextId++, type, page: p, w, h, signer: state.signer, manual: true, applied: true };
+  const top = { signature: 2.8, initials: 2.0, check: 0.85 }[type] ?? 1.05;
+  f.x = px - w / 2;
+  // centre the box on the click
+  f.y = py - (h * (top + (type === 'check' ? 0.2 : 0.3))) / 2 + h * (type === 'check' ? 0.2 : 0.3);
+  if (type === 'text') { f.label = `Added text (page ${p + 1})`; f.key = 'manual-' + f.id; }
+  if (type === 'check') { f.group = 'm' + f.id; state.checked.add(f.id); }
+  state.fields.push(f);
+  state.adding = null;
+  document.querySelectorAll('.page').forEach(pg => pg.classList.remove('adding'));
+  refresh(true);
+  if (type === 'text') setTimeout(() => focusInput(`input[data-key="${f.key}"]`), 50);
+  if (type === 'signature' && !state.sig) openPad('sig');
+  if (type === 'initials' && !state.init) openPad('init');
+}
+
+/* ---------- side panel ---------- */
+function refresh(panelToo) {
+  if (panelToo) renderPanel();
+  renderSpots();
+}
+function updateProgress() {
+  const fs = mine();
+  const done = fs.filter(isFilled).length;
+  const p = $('#prog');
+  if (!p) return;
+  p.querySelector('.ptext').textContent = fs.length ? `${done} of ${fs.length} spots filled` : 'No spots found yet';
+  p.querySelector('.bar i').style.width = (fs.length ? (100 * done / fs.length) : 0) + '%';
+  p.querySelector('button').classList.toggle('hidden', done === fs.length);
+}
+function nextEmpty() {
+  const f = mine().sort((a, b) => a.page - b.page || b.y - a.y).find(f => !isFilled(f));
+  if (!f) return;
+  const el = document.querySelector(`.spot[data-id="${f.id}"]`);
+  if (!el) return;
+  el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
+}
+
+function renderPanel() {
+  const fs = mine();
+  const side = $('#side');
+  const textKeys = [];
+  fs.filter(f => f.type === 'text').sort((a, b) => a.page - b.page || b.y - a.y).forEach(f => {
+    if (!textKeys.find(k => k.key === f.key)) textKeys.push({ key: f.key, label: f.label, count: fs.filter(o => o.key === f.key).length });
+  });
+  const groupIds = [...new Set(fs.filter(f => f.type === 'check' && !f.manual).map(f => f.group))];
+  const dates = fs.filter(f => f.type === 'date');
+  const sigs = fs.filter(f => f.type === 'signature');
+  const inits = fs.filter(f => f.type === 'initials');
+  const d = state.date;
+  const iso = d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` : '';
+
+  let h = `<div class="who"><div>Signing as<b>${esc(state.signer)}</b></div>${state.signers.length > 1 ? '<button class="btn small" id="change">Change</button>' : ''}</div>
+  <div class="progress" id="prog"><div style="flex:1"><span class="ptext"></span><div class="bar"><i></i></div></div><button class="btn small" id="next">Next empty</button></div>`;
+
+  if (textKeys.length) {
+    h += `<section><h3>Your details</h3>`;
+    for (const k of textKeys) {
+      h += `<label class="f">${esc(k.label)}${k.count > 1 ? ` <span class="hint">(fills ${k.count} spots)</span>` : ''}<input dir="auto" data-key="${esc(k.key)}" value="${esc(state.values[k.key] || '')}" autocomplete="off"></label>`;
+    }
+    h += `</section>`;
+  }
+  for (const gid of groupIds) {
+    const items = fs.filter(f => f.group === gid);
+    const radio = items[0].radio;
+    h += `<section><h3>${esc(items[0].groupLabel)}</h3>`;
+    for (const it of items) {
+      h += `<label class="opt"><input type="${radio ? 'radio' : 'checkbox'}" name="${gid}" data-check="${it.id}" ${state.checked.has(it.id) ? 'checked' : ''}><span>${esc(it.option)}</span></label>`;
+    }
+    h += `</section>`;
+  }
+  if (dates.length) {
+    h += `<section><h3>Date</h3><label class="f">Date to show<input type="date" id="date-input" value="${iso}"></label><p class="hint">Set to today. Fills ${dates.length} date spot${dates.length > 1 ? 's' : ''}.</p></section>`;
+  }
+  if (sigs.length) {
+    h += `<section><h3>Signature</h3>`;
+    h += state.sig ? `<div class="sigbox"><img src="${state.sig.url}" alt="Your signature"></div><div class="row"><button class="btn small" data-pad="sig">Redo signature</button></div><p class="hint">Placed on ${sigs.length} signature line${sigs.length > 1 ? 's' : ''}.</p>`
+      : `<button class="btn primary" data-pad="sig" style="width:100%">Create your signature</button><p class="hint">Draw it or type it. It goes on ${sigs.length} signature line${sigs.length > 1 ? 's' : ''}.</p>`;
+    h += `</section>`;
+  }
+  if (inits.length) {
+    h += `<section><h3>Initials</h3>`;
+    if (!state.init) {
+      h += `<button class="btn primary" data-pad="init" style="width:100%">Create your initials</button><p class="hint">Needed on ${inits.length} spot${inits.length > 1 ? 's' : ''}.</p>`;
+    } else {
+      const applied = inits.filter(f => f.applied).length;
+      h += `<div class="sigbox"><img src="${state.init.url}" alt="Your initials"></div><div class="row"><button class="btn small" data-pad="init">Redo initials</button></div>
+      <div class="seg"><button id="init-all" class="${state.initMode === 'all' ? 'on' : ''}">Add to all ${inits.length} spots</button><button id="init-each" class="${state.initMode === 'each' ? 'on' : ''}">I'll click each one</button></div>
+      <p class="hint">${applied} of ${inits.length} initialed.${state.initMode === 'each' ? ' Click a yellow "Initials" box on the page to stamp it.' : ''}</p>`;
+    }
+    h += `</section>`;
+  }
+  h += `<section><h3>Missed a spot?</h3><div class="addbar">
+    ${['text', 'date', 'signature', 'initials', 'check'].map(t => `<button class="btn small ${state.adding === t ? 'on' : ''}" data-add="${t}">+ ${{ text: 'Text', date: 'Date', signature: 'Signature', initials: 'Initials', check: 'Tick ✕' }[t]}</button>`).join('')}
+  </div><p class="hint">${state.adding ? 'Now click on the page where it should go.' : 'Pick one, then click on the page. Drag any box to move it, or hover and click ✕ to remove it.'}</p></section>`;
+  h += `<button class="btn primary big" id="download">Download signed PDF</button><div class="privacy">The finished PDF is saved straight to your computer.</div>`;
+  side.innerHTML = h;
+
+  side.querySelectorAll('input[data-key]').forEach(inp => inp.addEventListener('input', () => { state.values[inp.dataset.key] = inp.value; renderSpots(); }));
+  side.querySelectorAll('input[data-check]').forEach(inp => inp.addEventListener('change', () => {
+    const f = state.fields.find(x => x.id == inp.dataset.check);
+    if (f.radio) mine().filter(o => o.group === f.group).forEach(o => state.checked.delete(o.id));
+    if (inp.checked) state.checked.add(f.id); else state.checked.delete(f.id);
+    renderSpots();
+  }));
+  const di = $('#date-input');
+  if (di) di.addEventListener('change', () => {
+    const [y, m, dd] = di.value.split('-').map(Number);
+    state.date = di.value ? new Date(y, m - 1, dd) : null;
+    renderSpots();
+  });
+  side.querySelectorAll('[data-pad]').forEach(b => b.addEventListener('click', () => openPad(b.dataset.pad)));
+  side.querySelectorAll('[data-add]').forEach(b => b.addEventListener('click', () => {
+    state.adding = state.adding === b.dataset.add ? null : b.dataset.add;
+    document.querySelectorAll('.page').forEach(pg => pg.classList.toggle('adding', !!state.adding));
+    renderPanel();
+  }));
+  $('#init-all')?.addEventListener('click', () => { state.initMode = 'all'; inits.forEach(f => (f.applied = true)); refresh(true); });
+  $('#init-each')?.addEventListener('click', () => { state.initMode = 'each'; inits.forEach(f => (f.applied = false)); refresh(true); });
+  $('#change')?.addEventListener('click', askSigner);
+  $('#next').addEventListener('click', nextEmpty);
+  $('#download').addEventListener('click', download);
+}
+
+/* ---------- signer choice ---------- */
+function askSigner() {
+  const opts = state.signers.map(n => {
+    const c = state.fields.filter(f => f.signer === n && !f.deleted).length;
+    return `<button class="choice" data-n="${esc(n)}"><b>${esc(n)}</b><span>${c} spot${c === 1 ? '' : 's'} to fill in</span></button>`;
+  }).join('');
+  const bg = modal(`<h2>Which signer are you?</h2><p>This document has more than one signer. We'll only show the spots that are yours.</p>${opts}`);
+  bg.querySelectorAll('.choice').forEach(b => b.addEventListener('click', () => { bg.remove(); chooseSigner(b.dataset.n); }));
+}
+function chooseSigner(n) {
+  state.signer = n;
+  state.adding = null;
+  refresh(true);
+  $('#viewer').scrollTop = 0;
+}
+function modal(html) {
+  const bg = document.createElement('div');
+  bg.className = 'modal-bg';
+  bg.innerHTML = `<div class="modal">${html}</div>`;
+  $('#modal-root').appendChild(bg);
+  return bg;
+}
+
+/* ---------- signature / initials pad ---------- */
+function guessInitials() {
+  const nameKey = Object.keys(state.values).find(k => /name/.test(k) && state.values[k]);
+  const n = nameKey ? state.values[nameKey] : '';
+  return n.trim().split(/\s+/).filter(Boolean).map(w => w[0].toUpperCase()).join('').slice(0, 3);
+}
+function guessName() {
+  const nameKey = Object.keys(state.values).find(k => /name/.test(k) && !/startup|company|co.?founder/.test(k) && state.values[k]);
+  return nameKey ? state.values[nameKey].trim() : '';
+}
+function openPad(kind) {
+  const isSig = kind === 'sig';
+  const bg = modal(`<h2>${isSig ? 'Create your signature' : 'Create your initials'}</h2>
+    <p>Draw with your mouse or trackpad, or type it.</p>
+    <div class="tabs"><button data-tab="draw" class="on">Draw</button><button data-tab="type">Type</button></div>
+    <div data-pane="draw"><div class="padline"><canvas id="pad"></canvas></div><div class="row" style="margin-top:8px"><button class="btn small" id="clear">Clear</button></div></div>
+    <div data-pane="type" class="hidden"><input id="typed" dir="auto" placeholder="${isSig ? 'Type your full name' : 'Type your initials'}" value="${esc(isSig ? guessName() : guessInitials())}">
+      <div class="fontpick"><button data-font="0" class="on" dir="auto"></button><button data-font="1" dir="auto"></button></div></div>
+    <div class="actions"><button class="btn" id="cancel">Cancel</button><button class="btn primary" id="use">Use this</button></div>`);
+  let tab = 'draw', style = 0;
+  const typed = bg.querySelector('#typed');
+  const fontBtns = bg.querySelectorAll('[data-font]');
+  const updFonts = () => fontBtns.forEach((b, i) => { b.textContent = typed.value || (isSig ? 'Your Name' : 'AB'); b.style.fontFamily = `"${handFont(typed.value, i)}"`; });
+  updFonts();
+  typed.addEventListener('input', updFonts);
+  fontBtns.forEach(b => b.addEventListener('click', () => { style = +b.dataset.font; fontBtns.forEach(x => x.classList.toggle('on', x === b)); }));
+  bg.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', () => {
+    tab = b.dataset.tab;
+    bg.querySelectorAll('[data-tab]').forEach(x => x.classList.toggle('on', x === b));
+    bg.querySelectorAll('[data-pane]').forEach(p => p.classList.toggle('hidden', p.dataset.pane !== tab));
+    if (tab === 'type') typed.focus();
+  }));
+
+  // drawing pad
+  const pad = bg.querySelector('#pad');
+  const dpr = 2;
+  const sizePad = () => { const r = pad.getBoundingClientRect(); pad.width = r.width * dpr; pad.height = r.height * dpr; };
+  sizePad();
+  const ctx = pad.getContext('2d');
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = PEN; ctx.lineWidth = 2.6 * dpr;
+  let drawing = false, last = null, inked = false;
+  const pt = e => { const r = pad.getBoundingClientRect(); return { x: (e.clientX - r.left) * dpr, y: (e.clientY - r.top) * dpr }; };
+  pad.addEventListener('pointerdown', e => { drawing = true; last = pt(e); try { pad.setPointerCapture(e.pointerId); } catch {} ctx.beginPath(); ctx.arc(last.x, last.y, ctx.lineWidth / 2, 0, Math.PI * 2); ctx.fillStyle = PEN; ctx.fill(); inked = true; });
+  pad.addEventListener('pointermove', e => {
+    if (!drawing) return;
+    const p = pt(e);
+    ctx.beginPath();
+    ctx.moveTo(last.x, last.y);
+    const mid = { x: (last.x + p.x) / 2, y: (last.y + p.y) / 2 };
+    ctx.quadraticCurveTo(last.x, last.y, mid.x, mid.y);
+    ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+    last = p; inked = true;
+  });
+  const stop = () => { drawing = false; };
+  pad.addEventListener('pointerup', stop); pad.addEventListener('pointerleave', stop);
+  bg.querySelector('#clear').addEventListener('click', () => { ctx.clearRect(0, 0, pad.width, pad.height); inked = false; });
+  bg.querySelector('#cancel').addEventListener('click', () => bg.remove());
+  bg.querySelector('#use').addEventListener('click', async () => {
+    let out;
+    if (tab === 'draw') {
+      if (!inked) return alert('Please draw first, or switch to "Type".');
+      out = trimCanvas(pad);
+    } else {
+      const t = typed.value.trim();
+      if (!t) return typed.focus();
+      out = await typedImage(t, handFont(t, style));
+    }
+    if (!out) return;
+    if (isSig) state.sig = out;
+    else {
+      state.init = out;
+      if (!state.initMode) state.initMode = 'all';
+      if (state.initMode === 'all') mine().filter(f => f.type === 'initials').forEach(f => (f.applied = true));
+    }
+    bg.remove();
+    refresh(true);
+  });
+}
+// handwriting styles: the English ones have no Hebrew letters, so Hebrew gets its own pair
+const handFont = (text, i) => (/[\u0590-\u05ff]/.test(text) ? ['Gveret Levin', 'Playpen Sans Hebrew'] : ['Dancing Script', 'Caveat'])[i];
+async function typedImage(text, font) {
+  await document.fonts.load(`120px "${font}"`, text); // passing the text makes the browser fetch the Hebrew letters too
+  const c = document.createElement('canvas');
+  const c2 = c.getContext('2d');
+  c2.font = `120px "${font}"`;
+  c.width = Math.ceil(c2.measureText(text).width + 80); c.height = 320;
+  const ctx = c.getContext('2d');
+  ctx.font = `120px "${font}"`; ctx.fillStyle = PEN; ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left'; ctx.direction = RTL.test(text) ? 'rtl' : 'ltr';
+  ctx.fillText(text, 40, 160);
+  return trimCanvas(c);
+}
+function trimCanvas(src) {
+  const ctx = src.getContext('2d');
+  const { width, height } = src;
+  const data = ctx.getImageData(0, 0, width, height).data;
+  let x0 = width, y0 = height, x1 = -1, y1 = -1;
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    if (data[(y * width + x) * 4 + 3] > 10) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  }
+  if (x1 < 0) return null;
+  const pad = 6;
+  x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(width - 1, x1 + pad); y1 = Math.min(height - 1, y1 + pad);
+  const out = document.createElement('canvas');
+  out.width = x1 - x0 + 1; out.height = y1 - y0 + 1;
+  out.getContext('2d').drawImage(src, x0, y0, out.width, out.height, 0, 0, out.width, out.height);
+  return { url: out.toDataURL('image/png'), w: out.width, h: out.height };
+}
+
+/* ---------- making the final PDF ---------- */
+const RTL = /[\u0590-\u08ff]/;
+function textPicture(t) {
+  const px = 80, up = 1.1, down = 0.4;
+  const font = `${px}px Helvetica, Arial, sans-serif`;
+  const c = document.createElement('canvas');
+  let cx = c.getContext('2d');
+  cx.font = font;
+  c.width = Math.max(1, Math.ceil(cx.measureText(t).width) + 8);
+  c.height = Math.ceil(px * (up + down));
+  cx = c.getContext('2d');
+  cx.font = font; cx.fillStyle = PEN; cx.textAlign = 'left';
+  cx.direction = RTL.test(t) ? 'rtl' : 'ltr';
+  cx.fillText(t, 4, px * up);
+  return { url: c.toDataURL('image/png'), wEm: c.width / px, hEm: c.height / px, descentEm: (c.height - px * up) / px };
+}
+async function buildPdf() {
+  const { PDFDocument, StandardFonts, rgb } = PDFLib;
+  const doc = await PDFDocument.load(state.bytes, { ignoreEncryption: true });
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const pages = doc.getPages();
+  const color = rgb(11 / 255, 31 / 255, 92 / 255);
+  const sigImg = state.sig ? await doc.embedPng(state.sig.url) : null;
+  const initImg = state.init ? await doc.embedPng(state.init.url) : null;
+  const imgCache = {};
+
+  const placeImage = (page, img, f, maxH) => {
+    const maxW = f.w - 4;
+    const s = Math.min(maxW / img.width, maxH / img.height);
+    page.drawImage(img, { x: f.x + 2, y: f.y - f.h * 0.2, width: img.width * s, height: img.height * s });
+  };
+
+  for (const f of mine()) {
+    const page = pages[f.page];
+    if (!page) continue;
+    if (f.type === 'text' || f.type === 'date') {
+      const t = textOf(f);
+      if (!t) continue;
+      let plain = true;
+      try { font.encodeText(t); } catch { plain = false; }
+      let size = Math.min(f.h, 11);
+      if (plain) {
+        while (size > 5 && font.widthOfTextAtSize(t, size) > f.w - 4) size -= 0.5;
+        page.drawText(t, { x: f.x + 2, y: f.y + 1.2, size, font, color });
+      } else {
+        // Helvetica can't write these letters (e.g. Hebrew), so place them as a sharp picture
+        const pic = textPicture(t);
+        if (!imgCache[t]) imgCache[t] = await doc.embedPng(pic.url);
+        size = Math.min(size, (f.w - 4) / pic.wEm);
+        page.drawImage(imgCache[t], { x: f.x + 2, y: f.y + 1.2 - pic.descentEm * size, width: pic.wEm * size, height: pic.hEm * size });
+      }
+    } else if (f.type === 'check' && state.checked.has(f.id)) {
+      const s = f.h * 0.62;
+      const cx = f.x + Math.min(f.w, f.h * 0.8) / 2, cy = f.y + f.h * 0.3;
+      const th = Math.max(0.9, f.h * 0.1);
+      page.drawLine({ start: { x: cx - s / 2, y: cy - s / 2 }, end: { x: cx + s / 2, y: cy + s / 2 }, thickness: th, color });
+      page.drawLine({ start: { x: cx - s / 2, y: cy + s / 2 }, end: { x: cx + s / 2, y: cy - s / 2 }, thickness: th, color });
+    } else if (f.type === 'signature' && sigImg) {
+      placeImage(page, sigImg, f, f.room || f.h * 2.9);
+    } else if (f.type === 'initials' && initImg && f.applied) {
+      placeImage(page, initImg, f, f.room || f.h * 2.0);
+    }
+  }
+  return doc.save();
+}
+async function download() {
+  const empty = mine().filter(f => !isFilled(f)).length;
+  if (empty && !confirm(`${empty} spot${empty > 1 ? 's are' : ' is'} still empty. Download anyway?`)) { nextEmpty(); return; }
+  showLoading('Creating your PDF…');
+  try {
+    const bytes = await buildPdf();
+    const blob = new Blob([bytes], { type: 'application/pdf' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = state.fileName.replace(/\.pdf$/i, '') + ' - signed.pdf';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  } catch (e) {
+    console.error(e);
+    alert('Sorry, something went wrong creating the PDF.\n\nDetails: ' + (e && e.message || e));
+  } finally { hideLoading(); }
+}
+
+/* ---------- upload wiring ---------- */
+const drop = $('#drop'), fileIn = $('#file');
+$('#pick').addEventListener('click', () => fileIn.click());
+fileIn.addEventListener('change', () => { if (fileIn.files[0]) loadFile(fileIn.files[0]); fileIn.value = ''; });
+['dragenter', 'dragover'].forEach(ev => document.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave', 'drop'].forEach(ev => document.addEventListener(ev, e => { e.preventDefault(); if (ev === 'drop' || e.target === document.documentElement) drop.classList.remove('over'); }));
+document.addEventListener('drop', e => {
+  const f = e.dataTransfer?.files?.[0];
+  if (!f) return;
+  if (!/\.pdf$/i.test(f.name) && f.type !== 'application/pdf') { const err = $('#uerr'); err.textContent = 'Please choose a PDF file.'; err.classList.remove('hidden'); return; }
+  if ($('#work').classList.contains('hidden')) loadFile(f);
+});
+$('#restart').addEventListener('click', () => {
+  if (!confirm('Start over with a different document? Anything you filled in will be cleared.')) return;
+  state = null;
+  $('#pages').innerHTML = ''; $('#side').innerHTML = '';
+  $('#work').classList.add('hidden'); $('#upload').classList.remove('hidden'); $('#restart').classList.add('hidden');
+});
+
+window.__app = { loadBytes, buildPdf, get state() { return state; }, openPad, chooseSigner };
+</script>
+</body>
+</html>

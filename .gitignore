@@ -1,0 +1,8 @@
+# Real contracts used for testing: never publish these
+test/
+*.pdf
+
+# Netlify's local link file
+.netlify/
+
+.DS_Store
